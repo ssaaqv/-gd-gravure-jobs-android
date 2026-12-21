@@ -154,22 +154,55 @@ fun JobListScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 "粤印求职 · 广东塑料袋凹印",
                                 color = Color.White,
                                 fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 "最近同步：$updatedAt  ·  共 ${jobs.size} 条",
-                                color = Color.White.copy(alpha = 0.8f),
-                                fontSize = 12.sp
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Row {
-                            IconButton(onClick = onRefresh, enabled = !isLoading) {
-                                Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FilledTonalButton(
+                                onClick = onRefresh,
+                                enabled = !isLoading,
+                                shape = RoundedCornerShape(20.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = AccentOrange,
+                                    contentColor = Color.White,
+                                    disabledContainerColor = AccentOrange.copy(alpha = 0.6f),
+                                    disabledContentColor = Color.White.copy(alpha = 0.9f)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("更新中", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = "更新信息",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("更新信息", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                             IconButton(onClick = onOpenSettings) {
                                 Icon(Icons.Default.Settings, contentDescription = "设置", tint = Color.White)
@@ -358,7 +391,7 @@ fun JobListScreen(
                     if (filteredJobs.isEmpty()) {
                         EmptyStateView(
                             title = "暂无符合条件的岗位",
-                            subtitle = "点击右上角刷新同步最新数据，或点右下角“粘贴导入”存入大平台/微信群招聘。"
+                            subtitle = "点击右上角“更新信息”实时同步最新数据，或点右下角“粘贴导入”存入大平台/微信群招聘。"
                         )
                     } else {
                         LazyColumn(
