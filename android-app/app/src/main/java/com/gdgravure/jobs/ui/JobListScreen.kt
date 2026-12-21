@@ -54,16 +54,22 @@ fun JobListScreen(
     var selectedShift by remember { mutableStateOf("不限班次") }
     var minSalary by remember { mutableIntStateOf(0) }
     var sortBySalary by remember { mutableStateOf(false) }
+    var onlyWithPhone by remember { mutableStateOf(false) }
 
     var showCityMenu by remember { mutableStateOf(false) }
     var showRoleMenu by remember { mutableStateOf(false) }
     var showExtraMenu by remember { mutableStateOf(false) }
     var showDateMenu by remember { mutableStateOf(false) }
 
-    val filteredJobs = remember(jobs, keyword, selectedCity, selectedRole, selectedShift, minSalary, maxDaysAgo, sortBySalary, statusMap) {
+    val phoneJobCount = remember(jobs, statusMap) {
+        jobs.count { it.phone.isNotBlank() && (statusMap[it.id] ?: FollowStatus.UNREAD) != FollowStatus.BLOCKED }
+    }
+
+    val filteredJobs = remember(jobs, keyword, selectedCity, selectedRole, selectedShift, minSalary, maxDaysAgo, sortBySalary, onlyWithPhone, statusMap) {
         val list = jobs.filter { job ->
             val st = statusMap[job.id] ?: FollowStatus.UNREAD
             if (st == FollowStatus.BLOCKED) return@filter false
+            if (onlyWithPhone && job.phone.isBlank()) return@filter false
             if (selectedCity == "广佛莞(佛/广/莞)") {
                 if (job.city !in listOf("佛山", "广州", "东莞")) return@filter false
             } else if (selectedCity != "全部广东" && job.city != selectedCity) {
@@ -85,7 +91,8 @@ fun JobListScreen(
             }
             true
         }
-        if (sortBySalary) list.sortedByDescending { it.salaryMax } else list.sortedByDescending { it.publishedAt }
+        val sorted = if (sortBySalary) list.sortedByDescending { it.salaryMax } else list.sortedByDescending { it.publishedAt }
+        sorted.distinctBy { "${it.city}|${it.title.trim().lowercase()}|${it.company.trim().lowercase()}" }
     }
 
     val trackedJobs = remember(jobs, statusMap) {
@@ -388,6 +395,45 @@ fun JobListScreen(
                         }
                     }
 
+                    // 快捷操作条：仅看有电话 + 结果数提示
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = onlyWithPhone,
+                            onClick = { onlyWithPhone = !onlyWithPhone },
+                            label = {
+                                Text(
+                                    "仅看有电话 ($phoneJobCount)",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (onlyWithPhone) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Call,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SuccessGreenSoft,
+                                selectedLabelColor = SuccessGreen,
+                                selectedLeadingIconColor = SuccessGreen
+                            ),
+                            modifier = Modifier.height(30.dp)
+                        )
+                        Text(
+                            text = "已筛出 ${filteredJobs.size} 条（已自动去重）",
+                            fontSize = 11.sp,
+                            color = TextSecondary
+                        )
+                    }
+
                     if (filteredJobs.isEmpty()) {
                         EmptyStateView(
                             title = "暂无符合条件的岗位",
@@ -537,6 +583,9 @@ private fun PolishedJobCard(job: JobPost, status: FollowStatus, onClick: () -> U
             ) {
                 TagPill(text = job.city, bg = BrandBlueSoft, fg = BrandBlue)
                 TagPill(text = job.role, bg = Color(0xFFF1F5F9), fg = TextPrimary)
+                if (job.phone.isNotBlank()) {
+                    TagPill(text = "直招有电话", bg = SuccessGreenSoft, fg = SuccessGreen)
+                }
                 if (job.shift != "未知") {
                     TagPill(
                         text = job.shift,

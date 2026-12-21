@@ -54,9 +54,14 @@ GRAVURE_MEDIUM_KEYWORDS = [
     "北人", "陕西北人", "欧诺", "华丰", "方邦", "博斯特", "松德", "中山松德",
     "PE", "OPP", "BOPP", "PET", "CPP", "PVC", "NY", "尼龙", "筒膜", "桶料", "套印", "调墨", "复合机长", "制袋机长", "吹膜", "分切",
 ]
-# 明确排除的噪音词（个人求职帖、海外外派 或 纯其他无关印刷类型）
+# 明确排除的噪音词（个人求职帖、海外外派、非产线销售/行政 或 纯其他无关印刷类型）
 SEEKER_EXCLUDE_KEYWORDS = ["求职", "本人找工作", "找印刷工作", "求职印刷", "求职凹印", "想找一份"]
 OVERSEAS_EXCLUDE_KEYWORDS = ["越南", "柬埔寨", "缅甸", "泰国", "马来西亚", "印尼", "非洲", "出国", "外派"]
+OFFICE_SALES_EXCLUDE_KEYWORDS = [
+    "销售总监", "销售经理", "销售代表", "销售工程师", "大客户销售", "业务跟单",
+    "业务员", "财务", "会计", "文员", "内勤", "司机", "保安", "仓管", "采购员", "电商运营",
+]
+PRODUCTION_ROLE_KEEP_KEYWORDS = ["机长", "副手", "一助", "二助", "助手", "学徒", "调墨", "操机", "印刷工", "师傅"]
 NON_GRAVURE_ONLY_KEYWORDS = ["丝印", "移印", "UV平板", "数码打印", "海德堡胶印", "瓦楞纸箱", "水印机"]
 
 
@@ -132,10 +137,17 @@ def calculate_relevance(title: str, body: str) -> Tuple[int, bool]:
     text = f"{title} {body}"
     text_upper = text.upper()
 
-    # 1. 排除求职帖和海外岗位
+    # 1. 排除求职帖、海外岗位、标题明确外省岗位、非产线销售/行政岗位
     if any(kw in title for kw in SEEKER_EXCLUDE_KEYWORDS):
         return 0, False
     if any(kw in title or kw in body[:120] for kw in OVERSEAS_EXCLUDE_KEYWORDS):
+        return 0, False
+    has_gd_in_title = any(kw in title for kws in GD_CITY_MAP.values() for kw in kws) or ("广东" in title)
+    if not has_gd_in_title and any(prov in title for prov in NON_GD_PROVINCES):
+        return 0, False
+    if any(kw in title for kw in OFFICE_SALES_EXCLUDE_KEYWORDS) and not any(
+        kp in title for kp in PRODUCTION_ROLE_KEEP_KEYWORDS
+    ):
         return 0, False
 
     # 2. 如果只命中非凹印工艺且完全不含凹印/软包装词，则排除

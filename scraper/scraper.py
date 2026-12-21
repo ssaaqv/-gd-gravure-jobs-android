@@ -14,7 +14,15 @@ from typing import Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from job_parser import JobPost, OVERSEAS_EXCLUDE_KEYWORDS, normalize_date
+from job_parser import (
+    GD_CITY_MAP,
+    JobPost,
+    NON_GD_PROVINCES,
+    OFFICE_SALES_EXCLUDE_KEYWORDS,
+    OVERSEAS_EXCLUDE_KEYWORDS,
+    PRODUCTION_ROLE_KEEP_KEYWORDS,
+    normalize_date,
+)
 from ai_digest import generate_daily_digest
 from notifier import notify_new_jobs
 from sources import email_feed, gd_hrss, gd_local, job5156, liepin_web, lzzxcn, pjob, txrbz
@@ -81,6 +89,13 @@ def merge_and_save(
         raw = j.get("raw_text", "")[:120]
         if any(kw in title or kw in raw for kw in OVERSEAS_EXCLUDE_KEYWORDS):
             continue
+        has_gd_in_title = any(kw in title for kws in GD_CITY_MAP.values() for kw in kws) or ("广东" in title)
+        if not has_gd_in_title and any(prov in title for prov in NON_GD_PROVINCES):
+            continue
+        if any(kw in title for kw in OFFICE_SALES_EXCLUDE_KEYWORDS) and not any(
+            kp in title for kp in PRODUCTION_ROLE_KEEP_KEYWORDS
+        ):
+            continue
         if j["published_at"] >= cutoff:
             active_jobs.append(j)
 
@@ -89,7 +104,17 @@ def merge_and_save(
         phone = j.get("phone", "")
         j["repeat_count"] = phone_counter[phone] if phone else 1
 
-    active_jobs.sort(key=lambda x: (x.get("published_at", ""), x.get("relevance_score", 0)), reverse=True)
+    active_jobs.sort(key=lambda x: (x.get("published_at", ""), 1 if x.get("phone") else 0, x.get("relevance_score", 0)), reverse=True)
+
+    deduped_jobs: List[Dict] = []
+    seen_keys = set()
+    for j in active_jobs:
+        key = (j.get("city", ""), j.get("title", "").strip().lower(), j.get("phone", "") or j.get("company", "").strip().lower())
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        deduped_jobs.append(j)
+    active_jobs = deduped_jobs
 
     ai_digest = generate_daily_digest(active_jobs)
 
