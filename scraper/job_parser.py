@@ -54,9 +54,19 @@ GRAVURE_MEDIUM_KEYWORDS = [
     "北人", "陕西北人", "欧诺", "华丰", "方邦", "博斯特", "松德", "中山松德",
     "PE", "OPP", "BOPP", "PET", "CPP", "PVC", "NY", "尼龙", "筒膜", "桶料", "套印", "调墨", "复合机长", "制袋机长", "吹膜", "分切",
 ]
-# 明确排除的噪音词（个人求职帖 或 纯其他无关印刷类型）
+# 明确排除的噪音词（个人求职帖、海外外派 或 纯其他无关印刷类型）
 SEEKER_EXCLUDE_KEYWORDS = ["求职", "本人找工作", "找印刷工作", "求职印刷", "求职凹印", "想找一份"]
+OVERSEAS_EXCLUDE_KEYWORDS = ["越南", "柬埔寨", "缅甸", "泰国", "马来西亚", "印尼", "非洲", "出国", "外派"]
 NON_GRAVURE_ONLY_KEYWORDS = ["丝印", "移印", "UV平板", "数码打印", "海德堡胶印", "瓦楞纸箱", "水印机"]
+
+
+def normalize_date(raw: str) -> str:
+    """统一将日期归一化为 YYYY-MM-DD（补零），避免字符串排序错乱。"""
+    s = str(raw or "").strip()
+    m = re.search(r"(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})", s)
+    if m:
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    return datetime.now().strftime("%Y-%m-%d")
 
 
 @dataclass
@@ -122,8 +132,10 @@ def calculate_relevance(title: str, body: str) -> Tuple[int, bool]:
     text = f"{title} {body}"
     text_upper = text.upper()
 
-    # 1. 排除求职帖
+    # 1. 排除求职帖和海外岗位
     if any(kw in title for kw in SEEKER_EXCLUDE_KEYWORDS):
+        return 0, False
+    if any(kw in title or kw in body[:120] for kw in OVERSEAS_EXCLUDE_KEYWORDS):
         return 0, False
 
     # 2. 如果只命中非凹印工艺且完全不含凹印/软包装词，则排除
@@ -169,13 +181,13 @@ def parse_salary(text: str) -> Tuple[str, int, int, str]:
         salary_type = "计件"
 
     # 模式1: 1.2~1.5万 / 1.2-1.8万
-    m = re.search(r"(\d+(?:\.\d+)?)\s*[-~～至到]\s*(\d+(?:\.\d+)?)\s*万", text)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*[-~～至到一—–]\s*(\d+(?:\.\d+)?)\s*万", text)
     if m:
         lo, hi = int(float(m.group(1)) * 10000), int(float(m.group(2)) * 10000)
         return f"{lo}-{hi}元", lo, hi, ("固定月薪" if salary_type == "面议" else salary_type)
 
     # 模式2: 12-20k / 9K~10K
-    m = re.search(r"(\d+(?:\.\d+)?)\s*[kK千]?\s*[-~～至到]\s*(\d+(?:\.\d+)?)\s*[kK千]", text)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*[kK千]?\s*[-~～至到一—–]\s*(\d+(?:\.\d+)?)\s*[kK千]", text)
     if m:
         lo_val, hi_val = float(m.group(1)), float(m.group(2))
         lo = int(lo_val * 1000) if lo_val < 100 else int(lo_val)
@@ -183,8 +195,8 @@ def parse_salary(text: str) -> Tuple[str, int, int, str]:
         if 2000 <= lo <= 60000 and lo <= hi <= 80000:
             return f"{lo}-{hi}元", lo, hi, ("固定月薪" if salary_type == "面议" else salary_type)
 
-    # 模式3: 6000-7000元 / 10000~15000
-    m = re.search(r"(\d{4,5})\s*[-~～至到]\s*(\d{4,5})\s*(?:元|块|/月)?", text)
+    # 模式3: 6000-7000元 / 10000~15000 / 10000一12000元
+    m = re.search(r"(\d{4,5})\s*[-~～至到一—–]\s*(\d{4,5})\s*(?:元|块|/月)?", text)
     if m:
         lo, hi = int(m.group(1)), int(m.group(2))
         if 2500 <= lo <= 50000 and lo <= hi <= 80000:
@@ -317,8 +329,7 @@ def parse_job_record(
     phone, wechat, contact_name = extract_contact(full_text)
     company = extract_company(full_text)
 
-    if not published_at:
-        published_at = datetime.now().strftime("%Y-%m-%d")
+    published_at = normalize_date(published_at)
 
     uid_seed = f"{source_url}|{phone}|{title[:30]}|{city}"
     job_id = hashlib.md5(uid_seed.encode("utf-8")).hexdigest()[:12]

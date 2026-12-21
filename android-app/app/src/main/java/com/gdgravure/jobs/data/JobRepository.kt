@@ -21,7 +21,7 @@ class JobRepository(private val appContext: Context) {
 
     companion object {
         const val DEFAULT_FEED_URL =
-            "https://raw.githubusercontent.com/YOUR_USERNAME/YOUR_REPO/main/data/jobs.json"
+            "https://raw.githubusercontent.com/ssaaqv/-gd-gravure-jobs-android/main/data/jobs.json"
         private const val PREF_NAME = "gd_gravure_prefs"
         private const val KEY_FEED_URL = "feed_url"
         private const val KEY_CACHED_JOBS = "cached_jobs_json_v11"
@@ -33,7 +33,10 @@ class JobRepository(private val appContext: Context) {
 
     private val prefs = appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
-    fun getFeedUrl(): String = prefs.getString(KEY_FEED_URL, DEFAULT_FEED_URL) ?: DEFAULT_FEED_URL
+    fun getFeedUrl(): String {
+        val saved = prefs.getString(KEY_FEED_URL, DEFAULT_FEED_URL)?.trim().orEmpty()
+        return if (saved.isBlank() || saved.contains("YOUR_USERNAME")) DEFAULT_FEED_URL else saved
+    }
 
     fun saveFeedUrl(url: String) {
         prefs.edit().putString(KEY_FEED_URL, url.trim()).apply()
@@ -87,16 +90,75 @@ class JobRepository(private val appContext: Context) {
     }
 
     /**
-     * 中国本地直抓（主力）+ 可选远程 JSON 补充，返回“本次新增的岗位列表”。
+     * 先秒拉云端最新 jobs.json（回调立即刷新界面），再进行手机本地直抓与 WebView 渲染补充，
+     * 返回“本次新增的岗位列表”。
      */
-    suspend fun refreshAllLocalAndRemote(): List<JobPost> = withContext(Dispatchers.IO) {
+    suspend fun refreshAllLocalAndRemote(
+        onCloudUpdated: ((FeedPayload) -> Unit)? = null
+    ): List<JobPost> = withContext(Dispatchers.IO) {
         val oldList = loadCachedFeed().jobs
         val oldIds = oldList.map { it.id }.toSet()
 
         val merged = linkedMapOf<String, JobPost>()
         oldList.forEach { merged[it.id] = it }
 
-        // 1. 手机国内网络 8 路并发直连抓取 + WebView 动态站渲染抓取
+        val cutoff45 = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+            .format(Date(System.currentTimeMillis() - 45L * 86400_000L))
+        val overseasWords = listOf("越南", "柬埔寨", "缅甸", "泰国", "马来西亚", "印尼", "非洲", "出国", "外派")
+
+        fun buildNormalizedList(): List<JobPost> {
+            val allList = merged.values.map { job ->
+                job.copy(publishedAt = LocalTextParser.normalizeDate(job.publishedAt))
+            }.filter { job ->
+                val isRecent = job.publishedAt.length < 10 || job.publishedAt >= cutoff45
+                val isOverseas = overseasWords.any { job.title.contains(it) }
+                isRecent && !isOverseas
+            }
+            val phoneCounts = allList.filter { it.phone.isNotBlank() }.groupingBy { it.phone }.eachCount()
+            return allList.map { j ->
+                val cnt = if (j.phone.isNotBlank()) (phoneCounts[j.phone] ?: 1) else 1
+                j.copy(repeatCount = cnt)
+            }.sortedByDescending { it.publishedAt }
+        }
+
+        fun persist(list: List<JobPost>, updatedLabel: String): FeedPayload {
+            val arr = JSONArray()
+            list.forEach { arr.put(jobToJson(it)) }
+            prefs.edit()
+                .putString(KEY_CACHED_JOBS, arr.toString())
+                .putString(KEY_UPDATED_AT, updatedLabel)
+                .apply()
+            return FeedPayload(updatedLabel, LocalTextParser.buildLocalDigest(list), list)
+        }
+
+        // 1. 优先秒拉云端 jobs.json，打开软件即可看到最新岗位
+        var cloudCount = 0
+        val urlStr = getFeedUrl()
+        if (urlStr.startsWith("http")) {
+            runCatching {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                if (conn.responseCode in 200..299) {
+                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val arr = JSONObject(body).optJSONArray("jobs") ?: JSONArray()
+                    val cloudJobs = parseJobsArray(arr, isManual = false)
+                    cloudJobs.forEach { merged[it.id] = it }
+                    cloudCount = cloudJobs.size
+                }
+            }
+        }
+
+        if (cloudCount > 0) {
+            val nowCloud = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date())
+            val partialPayload = persist(buildNormalizedList(), "$nowCloud（已拉取云端，正在直抓国内站…）")
+            if (onCloudUpdated != null) {
+                withContext(Dispatchers.Main) { onCloudUpdated(partialPayload) }
+            }
+        }
+
+        // 2. 手机国内网络 8 路并发直连抓取 + WebView 动态站渲染抓取
         val directRes = runCatching { DirectScraper.scrapeAllDomestic() }.getOrNull()
         directRes?.posts?.forEach { merged[it.id] = it }
 
@@ -109,38 +171,15 @@ class JobRepository(private val appContext: Context) {
         val statSummary = combinedStats.entries.filter { it.value > 0 }
             .joinToString("/") { "${it.key}${it.value}" }
 
-        // 2. 如果配置了云端 jobs.json 也顺便拉取合并
-        val urlStr = getFeedUrl()
-        if (!urlStr.contains("YOUR_USERNAME") && urlStr.startsWith("http")) {
-            runCatching {
-                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                }
-                if (conn.responseCode in 200..299) {
-                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val arr = JSONObject(body).optJSONArray("jobs") ?: JSONArray()
-                    parseJobsArray(arr, isManual = false).forEach { merged[it.id] = it }
-                }
-            }
-        }
-
-        val cutoff45 = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(System.currentTimeMillis() - 45L * 86400_000L))
-        val allList = merged.values.filter { it.publishedAt.length < 10 || it.publishedAt >= cutoff45 }.toMutableList()
-        val phoneCounts = allList.filter { it.phone.isNotBlank() }.groupingBy { it.phone }.eachCount()
-        val finalList = allList.map { j ->
-            val cnt = if (j.phone.isNotBlank()) (phoneCounts[j.phone] ?: 1) else 1
-            j.copy(repeatCount = cnt)
-        }.sortedByDescending { it.publishedAt }
-
-        val arr = JSONArray()
-        finalList.forEach { arr.put(jobToJson(it)) }
+        val finalList = buildNormalizedList()
         val nowStr = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date())
-
-        prefs.edit()
-            .putString(KEY_CACHED_JOBS, arr.toString())
-            .putString(KEY_UPDATED_AT, if (statSummary.isNotBlank()) "$nowStr（$statSummary）" else "$nowStr（本地直抓）")
-            .apply()
+        val label = when {
+            statSummary.isNotBlank() && cloudCount > 0 -> "$nowStr（云端+$statSummary）"
+            statSummary.isNotBlank() -> "$nowStr（$statSummary）"
+            cloudCount > 0 -> "$nowStr（云端最新）"
+            else -> "$nowStr（本地直抓）"
+        }
+        persist(finalList, label)
 
         finalList.filter { it.id !in oldIds }
     }

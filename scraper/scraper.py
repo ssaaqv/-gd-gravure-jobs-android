@@ -14,7 +14,7 @@ from typing import Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from job_parser import JobPost
+from job_parser import JobPost, OVERSEAS_EXCLUDE_KEYWORDS, normalize_date
 from ai_digest import generate_daily_digest
 from notifier import notify_new_jobs
 from sources import email_feed, gd_hrss, gd_local, job5156, liepin_web, lzzxcn, pjob, txrbz
@@ -74,10 +74,15 @@ def merge_and_save(
         merged[post.id] = d
 
     cutoff = (datetime.now() - timedelta(days=keep_days)).strftime("%Y-%m-%d")
-    active_jobs = [
-        j for j in merged.values()
-        if j.get("published_at", "9999-99-99") >= cutoff
-    ]
+    active_jobs = []
+    for j in merged.values():
+        j["published_at"] = normalize_date(j.get("published_at", ""))
+        title = j.get("title", "")
+        raw = j.get("raw_text", "")[:120]
+        if any(kw in title or kw in raw for kw in OVERSEAS_EXCLUDE_KEYWORDS):
+            continue
+        if j["published_at"] >= cutoff:
+            active_jobs.append(j)
 
     phone_counter = Counter(j["phone"] for j in active_jobs if j.get("phone"))
     for j in active_jobs:

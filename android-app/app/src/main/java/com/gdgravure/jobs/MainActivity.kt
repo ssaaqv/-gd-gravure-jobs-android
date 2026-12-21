@@ -62,10 +62,15 @@ class MainActivity : ComponentActivity() {
                 var feedUrlInput by remember { mutableStateOf(repo.getFeedUrl()) }
 
                 suspend fun runRefresh() {
+                    if (isLoading) return
                     isLoading = true
                     errorMsg = null
                     runCatching {
-                        repo.refreshAllLocalAndRemote()
+                        repo.refreshAllLocalAndRemote { partialFeed ->
+                            updatedAt = partialFeed.updatedAt
+                            aiDigest = partialFeed.aiDigest
+                            remoteJobs = partialFeed.jobs
+                        }
                     }.onSuccess {
                         val feed = repo.loadCachedFeed()
                         updatedAt = feed.updatedAt
@@ -80,10 +85,9 @@ class MainActivity : ComponentActivity() {
                     isLoading = false
                 }
 
+                // 每次打开软件立即自动检索最新岗位（先秒拉云端，再并发直抓国内站）
                 LaunchedEffect(Unit) {
-                    if (remoteJobs.isEmpty()) {
-                        runRefresh()
-                    }
+                    runRefresh()
                 }
 
                 val incomingShare by sharedTextState
